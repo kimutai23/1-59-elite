@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+data/elite159.db
+data/srv.log
+data/uploads/
+data/outputs/
+.env
