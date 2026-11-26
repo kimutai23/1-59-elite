@@ -34,7 +34,10 @@ Built for TRAILHack, EldoHub, Eldoret, Kenya.
 | USSD/SMS, on-device ML, risk model, counselling, voice notes | 📄 see `ROADMAP.md` |
 
 Everything runs **locally on a laptop**. No paid API, no cloud, no API keys.
-Chart.js is vendored in `frontend/vendor/`, so the UI works without internet.
+Chart.js is vendored in `studio/public/vendor/`, so the UI works without internet.
+
+One system: the coach dashboard and the **Analysis Studio** (live in-browser
+pose HUD) are a single web app, served by one backend with one command.
 
 ---
 
@@ -52,18 +55,22 @@ elite159/
 │  ├─ db.py                  # SQLite (stdlib sqlite3, no ORM)
 │  ├─ main.py                # FastAPI app + REST endpoints
 │  └─ seed.py                # 8 fictional Kenyan athletes + 4 weeks of data
-├─ frontend/
-│  ├─ index.html             # mobile-first coach dashboard
-│  ├─ app.js                 # plain JS, hash routing, Chart.js
-│  ├─ style.css             # black / white / sprint-orange brand theme
-│  ├─ img/                  # logo.png (from the team logo) + favicon.svg
-│  └─ vendor/chart.umd.min.js
 ├─ data/
 │  ├─ elite159.db            # SQLite database (created on first run)
 │  ├─ uploads/               # uploaded clips
 │  ├─ outputs/               # annotated analysis videos
 │  └─ sample.mp4             # test clip (free Pexels stock footage, side view)
-├─ run.py                    # single command to start the demo
+├─ studio/                   # THE web app (React + Vite, + Electron desktop build)
+│  ├─ src/Shell.jsx          # top bar, footer, hash router: dashboard views vs #/studio
+│  ├─ src/dashboard/         # coach dashboard, athlete pages, log, progress, compare
+│  ├─ src/App.jsx            # Analysis Studio: live pose HUD, runner pick, trials vs best run
+│  ├─ src/components/        # coach assessment, technical report, race clock, telemetry, TV HUD
+│  ├─ src/utils/engine/      # JS port of analysis/ (same thresholds + Swahili cues) + API sync
+│  ├─ src/styles/            # base.css (brand system) + dashboard.css; studio in src/styles.css
+│  ├─ public/                # logo, favicon, vendored Chart.js
+│  ├─ electron/main.cjs      # desktop wrapper (npm run build:desktop)
+│  └─ dist/                  # build output, served by the backend at / (gitignored)
+├─ run.py                    # single command: builds the web app if needed, starts everything
 ├─ requirements.txt
 ├─ README.md
 └─ ROADMAP.md
@@ -94,6 +101,20 @@ python -m pip install -r requirements.txt
 to OpenCV, which on some Windows builds encodes WebM/VP8 at about one frame per
 second — workable, but slow.
 
+## Start it with a double-click
+
+| System | Double-click | Notes |
+|---|---|---|
+| Windows | `Start 1-159 Elite.bat` | run `Create Desktop Shortcut.bat` once for a desktop + Start-menu icon |
+| macOS | `start.command` | first time: right-click → Open (Gatekeeper) |
+| Linux | `start.sh` | or run `./start.sh` in a terminal |
+
+The launcher finds Python, installs the packages on the first run, builds the
+web app if needed (Node.js 18+), starts the server and opens the browser. Keep
+its window open while you use the app; close it to stop. Double-clicking again
+while it is running just opens the browser. Extra flags are passed through,
+e.g. `start.sh --host 0.0.0.0`.
+
 ## Run the demo (one command)
 
 ```bash
@@ -117,6 +138,33 @@ To reseed manually at any time:
 python -m backend.seed          # fresh demo data
 python -m backend.seed --keep   # add demo data on top of existing rows
 ```
+
+### One app, two halves
+
+| Page | URL | What it does |
+|---|---|---|
+| Coach dashboard | `/#/` | squad traffic light, athlete pages, server-side clip analysis, training log, progress, compare |
+| Analysis Studio | `/#/studio` | live pose HUD on a clip, click-to-pick a runner, best run vs trial, technical report + CSV, race clock, joint-angle chart, TV / LED second screen |
+
+Both use the same look, the same GREEN / AMBER / RED engine and the same
+athletes. "Open in Analysis Studio" on an athlete page opens the studio for that
+athlete; studio trials are mirrored to the backend and show up on the dashboard.
+
+`python run.py` builds the web app the first time (needs **Node.js 18+**). After
+you change anything in `studio/`, rebuild with `python run.py --build`.
+
+For front-end development with hot reload (inside `studio/`):
+
+```bash
+npm run dev:all       # backend (run.py on :8000) + Vite; /api and /media are proxied
+npm test              # pure-logic self test
+npm run build:desktop # Windows installer in studio/release/ (Electron)
+```
+
+The desktop build loads from `file://` and talks to the backend at
+`http://127.0.0.1:8000` (override with `VITE_API_BASE`). The studio still works
+with the backend off: trials are kept on the device. See `studio/.env.example`
+for offline pose-model and SciChart options.
 
 ### What you should see on first load
 

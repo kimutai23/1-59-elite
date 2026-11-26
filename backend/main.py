@@ -9,6 +9,8 @@ Endpoints (all under /api):
     POST   /api/athletes
     GET    /api/athletes/{id}          athlete + sessions + logs + status
     POST   /api/athletes/{id}/sessions upload & analyse a clip (multipart file)
+    POST   /api/athletes/{id}/sessions/client  store a session the desktop app
+                                       already measured (JSON, no server video)
     POST   /api/athletes/{id}/logs     add/update a daily training log
     POST   /api/sessions/{id}/good-form  mark/unmark a baseline session
     GET    /api/athletes/{id}/compare  baseline session + latest session
@@ -25,7 +27,8 @@ import time
 import uuid
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from analysis import config
@@ -37,12 +40,23 @@ from analysis.pipeline import analyze_video
 from backend import db
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
+# The whole web app (dashboard + Analysis Studio) lives in studio/ and is
+# built with `npm run build` into studio/dist. run.py builds it if missing.
+WEB_DIST = os.path.join(BASE_DIR, "studio", "dist")
 
 MAX_UPLOAD_MB = 120
 ALLOWED_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 
 app = FastAPI(title="1:159 Elite API", version="1.0.0")
+
+# The Electron desktop app loads from file:// (Origin: null) and is a trusted
+# local client, so every origin is accepted. No cookies or credentials are used.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.on_event("startup")
@@ -51,7 +65,7 @@ def _startup() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Static files: frontend + annotated output videos
+# Static files: annotated output videos (the web app is mounted at the end)
 # ---------------------------------------------------------------------------
 os.makedirs(db.OUTPUT_DIR, exist_ok=True)
 os.makedirs(db.UPLOAD_DIR, exist_ok=True)
@@ -291,6 +305,70 @@ def upload_session(athlete_id: int, file: UploadFile = File(...),
     }
 
 
+@app.post("/api/athletes/{athlete_id}/sessions/client", status_code=201)
+def ingest_client_session(athlete_id: int, payload: dict) -> dict:
+    """Store a session measured by the desktop app.
+
+    The Electron build runs MediaPipe on the coach's laptop, so the metrics
+    arrive already computed. We only keep the numbers the analysis layer knows
+    about, then score the session against the athlete's own history exactly as
+    an uploaded clip is scored.
+    """
+    _athlete_or_404(athlete_id)
+
+    raw = payload.get("metrics") or {}
+    metrics: dict[str, float] = {}
+    for key in config.METRIC_ORDER:
+        value = raw.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            metrics[key] = float(value)
+    if not metrics:
+        raise HTTPException(
+            status_code=422,
+            detail="No usable metrics in the payload (expected the analysis "
+                   "metric keys, e.g. cadence_spm, trunk_lean_deg).")
+
+    session_date = payload.get("session_date") or None
+    if session_date is not None:
+        try:
+            time.strptime(str(session_date)[:10], "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=422,
+                                detail="session_date must be YYYY-MM-DD")
+        session_date = str(session_date)[:10]
+
+    prior = db.list_sessions(athlete_id)
+    baseline = baseline_from_sessions(prior)
+    feedback = session_feedback(metrics, baseline)
+
+    analysis = {
+        "metrics": metrics,
+        "details": {
+            "duration_s": payload.get("duration_s"),
+            "source": payload.get("source") or "desktop",
+            "client_id": payload.get("client_id"),
+        },
+        "quality": {},
+        "warnings": [],
+        "elapsed_s": None,
+    }
+    summary = payload.get("summary") or feedback["summary"]
+    cues = payload.get("cues") or feedback["cues"]
+
+    session_id = db.add_session(
+        athlete_id, analysis, video_path=None, video_url=None,
+        output_path=None, output_url=None, summary=summary, cues=cues,
+        session_date=session_date)
+
+    sessions = db.list_sessions(athlete_id)
+    logs = db.list_logs(athlete_id, days=28)
+    return {
+        "session": _session_payload(db.get_session(session_id)),
+        "feedback": feedback,
+        "status": athlete_status(sessions, logs),
+    }
+
+
 @app.get("/api/athletes/{athlete_id}/compare")
 def compare(athlete_id: int, left: int | None = None,
             right: int | None = None) -> dict:
@@ -361,13 +439,22 @@ def mark_good_form(session_id: int, payload: dict | None = None) -> dict:
             "baseline": baseline_from_sessions(sessions)}
 
 
-@app.get("/")
-def index():
-    index_path = os.path.join(FRONTEND_DIR, "index.html")
-    if not os.path.exists(index_path):
-        return JSONResponse({"message": "Frontend not built. See README.md."})
-    return FileResponse(index_path)
+# Old links to the separate studio page now land in the single app.
+@app.get("/studio")
+@app.get("/studio/")
+def studio_redirect():
+    return RedirectResponse(url="/#/studio")
 
 
-# Frontend assets (style.css, app.js, vendor/chart.umd.min.js)
-app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+# The web app: dashboard and Analysis Studio in one bundle. Mounted last so it
+# never shadows /api or /media; html=True serves index.html at "/".
+if os.path.isdir(WEB_DIST):
+    app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
+else:
+    @app.get("/")
+    def web_missing():
+        return JSONResponse(
+            {"message": "Web app not built. Run `python run.py` (builds it) or: "
+                        "cd studio && npm install && npm run build"},
+            status_code=503,
+        )

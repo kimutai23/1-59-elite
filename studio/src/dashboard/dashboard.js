@@ -1,16 +1,25 @@
-/* 1:159 Elite - coach dashboard (plain JS, no build step).
+/* 1:159 Elite - coach dashboard views, rendered inside the React shell.
  *
- * Routes:
+ * Routes (the shell sends every hash except #/studio here):
  *   #/                    dashboard (all athletes, RED first)
  *   #/add                 add an athlete
  *   #/athlete/<id>        athlete detail, sessions tab
  *   #/athlete/<id>/<tab>  sessions | log | charts | compare
+ *
+ * Chart.js 4.4.1 is loaded as a classic script (public/vendor) -> window.Chart.
  */
+import { API_BASE } from '../utils/engine/sync';
+
+// '' when served by the backend; 'http://127.0.0.1:8000' in Electron (file://).
+const ORIGIN = API_BASE.replace(/\/api$/, '');
+const abs = (url) => (url && url.startsWith('/') ? ORIGIN + url : url);
 
 const state = {
   config: null,
   charts: [],
   lastDetail: null,
+  el: null,       // the element the shell gave us
+  token: 0,       // bumps on every navigation so stale renders are dropped
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -25,7 +34,7 @@ function esc(value) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
+  const res = await fetch(ORIGIN + path, options);
   let body = null;
   try { body = await res.json(); } catch (e) { body = null; }
   if (!res.ok) {
@@ -97,27 +106,32 @@ function deltaText(change) {
   return `${sign}${change.delta_abs.toFixed(change.decimals)} (${pct}${change.delta_pct.toFixed(0)}%)`;
 }
 
-function setActiveNav(name) {
-  document.querySelectorAll("[data-nav]").forEach((a) => {
-    a.classList.toggle("active", a.dataset.nav === name);
-  });
-}
+function setActiveNav() { /* the React top bar highlights the active link */ }
 
 /* ------------------------------------------------------------------ */
 /* router                                                              */
 /* ------------------------------------------------------------------ */
-window.addEventListener("hashchange", router);
-window.addEventListener("load", init);
-
-async function init() {
-  try {
-    state.config = await api("/api/config");
-  } catch (e) {
-    $("#app").innerHTML = `<div class="notice error">Could not reach the API.
-      Is the server running? <br><small>${esc(e.message)}</small></div>`;
-    return;
+/** Render the current hash route into `el`. Called by the React shell. */
+export async function showDashboard(el) {
+  state.el = el;
+  if (!state.config) {
+    el.innerHTML = `<div class="loading">Loading 1:159 Elite…</div>`;
+    try {
+      state.config = await api("/api/config");
+    } catch (e) {
+      el.innerHTML = `<div class="notice error"><strong>Could not reach the coach backend.</strong>
+        Start it with <code>python run.py</code> and reload.
+        The Analysis Studio still works offline.<br><small>${esc(e.message)}</small></div>`;
+      return;
+    }
   }
-  router();
+  await router();
+}
+
+/** Tear down charts when the shell leaves the dashboard. */
+export function leaveDashboard() {
+  state.token += 1;
+  destroyCharts();
 }
 
 function parseRoute() {
@@ -133,7 +147,8 @@ function parseRoute() {
 async function router() {
   destroyCharts();
   const route = parseRoute();
-  const app = $("#app");
+  const app = state.el;
+  if (!app) return;
   try {
     if (route.view === "add") {
       setActiveNav("add");
@@ -334,6 +349,9 @@ async function renderAthlete(app, route) {
       </div>
       <div class="summary" style="margin-top:12px">${esc(st.reason || "")}</div>
       ${renderScoreBreakdown(st)}
+      <div class="btn-row" style="margin-top:12px">
+        <a class="btn small" href="#/studio?athlete=${encodeURIComponent(a.name)}">Open in Analysis Studio →</a>
+      </div>
     </div>
     <div class="tabs">${tabLinks}</div>
     <div id="tab-body"></div>
@@ -452,10 +470,10 @@ function renderSessionCard(s, detail) {
     ? `<div class="notice small">${s.warnings.map(esc).join("<br>")}</div>` : "";
 
   const video = s.output_url
-    ? `<video controls playsinline preload="metadata" src="${esc(s.output_url)}"></video>
+    ? `<video controls playsinline preload="metadata" src="${esc(abs(s.output_url))}"></video>
        <div class="small muted" style="margin-top:6px">
-         Skeleton overlay · <a href="${esc(s.output_url)}" download>download analysis video</a>
-         ${s.video_url ? ` · <a href="${esc(s.video_url)}" target="_blank" rel="noopener">original</a>` : ""}
+         Skeleton overlay · <a href="${esc(abs(s.output_url))}" download>download analysis video</a>
+         ${s.video_url ? ` · <a href="${esc(abs(s.video_url))}" target="_blank" rel="noopener">original</a>` : ""}
        </div>`
     : `<div class="notice small">Seeded demo session — no video file. Metrics and
        trend data are real rows in the database.</div>`;
@@ -670,7 +688,7 @@ function drawLoadChart(logsNewestFirst) {
   const logs = [...logsNewestFirst].reverse();
   const canvas = document.getElementById("load-chart");
   if (!canvas) return;
-  const chart = new Chart(canvas, {
+  const chart = new window.Chart(canvas, {
     type: "bar",
     data: {
       labels: logs.map((l) => fmtDate(l.date)),
@@ -755,7 +773,7 @@ function drawMetricChart(sessions, baseline, key) {
   const values = sessions.map((s) => (s.metrics[key] == null ? null : s.metrics[key]));
   const baseValue = baseline ? baseline.values[key] : null;
 
-  const chart = new Chart(canvas, {
+  const chart = new window.Chart(canvas, {
     type: "line",
     data: {
       labels,
@@ -859,13 +877,13 @@ async function renderCompareTab(body, detail) {
       <div>
         <div class="small" style="margin-bottom:6px"><strong>Baseline / left</strong>
           · ${esc(fmtDate(data.left.date))}</div>
-        <video controls playsinline preload="metadata" src="${esc(data.left.output_url)}"></video>
+        <video controls playsinline preload="metadata" src="${esc(abs(data.left.output_url))}"></video>
       </div>` : `<div class="muted small">No left session</div>`;
     const rightPanel = data.right ? `
       <div>
         <div class="small" style="margin-bottom:6px"><strong>Compare / right</strong>
           · ${esc(fmtDate(data.right.date))}</div>
-        <video controls playsinline preload="metadata" src="${esc(data.right.output_url)}"></video>
+        <video controls playsinline preload="metadata" src="${esc(abs(data.right.output_url))}"></video>
       </div>` : `<div class="muted small">No right session</div>`;
 
     $("#cmp-videos").innerHTML = leftPanel + rightPanel + `

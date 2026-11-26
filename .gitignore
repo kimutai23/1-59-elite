@@ -5,3 +5,9 @@ data/srv.log
 data/uploads/
 data/outputs/
 .env
+
+# Analysis studio (React / Vite / Electron)
+studio/node_modules/
+studio/dist/
+studio/release/
+studio/.env
