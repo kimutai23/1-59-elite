@@ -7,6 +7,7 @@ const COLOR = { ok: '#0f7a4a', warn: '#9a6400', alert: '#c0392b' };
 export default function TrainingPanel({
   athlete,
   onAthlete,
+  squad = [],
   training,
   config,
   scan,
@@ -23,6 +24,7 @@ export default function TrainingPanel({
   useEffect(() => setDraft(athlete), [athlete]);
 
   const { reference, trials } = training;
+  const onServer = squad.find((a) => a.name.trim().toLowerCase() === athlete.trim().toLowerCase());
   const sideMismatch = reference && reference.side !== config.side;
   const busy = !!scan;
 
@@ -35,10 +37,25 @@ export default function TrainingPanel({
           value={draft}
           maxLength={40}
           placeholder="Athlete name"
+          list="squad-athletes"
+          title="Pick an athlete from the squad, or type a new name"
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => draft.trim() && draft.trim() !== athlete && onAthlete(draft.trim())}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         />
+        <datalist id="squad-athletes">
+          {squad.map((a) => <option key={a.id} value={a.name}>{a.event}</option>)}
+        </datalist>
+      </div>
+
+      <div className="muted" style={{ fontSize: 12 }}>
+        {onServer ? (
+          <>Saved trials also go to <a href={`#/athlete/${onServer.id}`}>{onServer.name}&apos;s athlete page</a>.</>
+        ) : squad.length ? (
+          'New name - this athlete is added to the squad when you save the first trial.'
+        ) : (
+          'Backend offline - trials are kept on this device.'
+        )}
       </div>
 
       {/* BEST RUN (REFERENCE) */}
@@ -116,16 +133,22 @@ export default function TrainingPanel({
           </div>
         )}
         {trials.map((t, i) => {
-          const prev = i > 0 ? trials[i - 1].index : null;
-          const diff = prev == null ? null : t.index - prev;
+          // Sessions pulled from the server (filmed on the dashboard) have no
+          // "% of best run": show a dash and leave them out of the trend.
+          const scored = Number.isFinite(t.index);
+          const prevScored = trials.slice(0, i).reverse().find((p) => Number.isFinite(p.index));
+          const diff = scored && prevScored ? t.index - prevScored.index : null;
+          const source = t.source === 'demo' ? 'demo' : t.source === 'server' ? 'from dashboard' : 'video';
           return (
             <div key={t.id} className="trial-row">
               <span>{t.label}</span>
-              <span style={{ color: COLOR[indexLevel(t.index)], fontWeight: 700 }}>{t.index}%</span>
-              <span style={{ color: diff == null ? '#6d7278' : diff >= 0 ? COLOR.ok : COLOR.alert, fontWeight: 700 }}>
-                {diff == null ? 'first trial' : diff === 0 ? '• same' : diff > 0 ? `▲ +${diff}` : `▼ ${diff}`}
+              <span style={{ color: scored ? COLOR[indexLevel(t.index)] : '#6d7278', fontWeight: 700 }}>
+                {scored ? `${t.index}%` : '—'}
               </span>
-              <span className="muted">{t.source === 'demo' ? 'demo' : 'video'} • {t.duration.toFixed(0)}s</span>
+              <span style={{ color: diff == null ? '#6d7278' : diff >= 0 ? COLOR.ok : COLOR.alert, fontWeight: 700 }}>
+                {!scored ? 'no best-run score' : diff == null ? 'first trial' : diff === 0 ? 'same' : diff > 0 ? `▲ +${diff}` : `▼ ${diff}`}
+              </span>
+              <span className="muted">{source}{t.duration ? ` · ${t.duration.toFixed(0)}s` : ''}</span>
             </div>
           );
         })}

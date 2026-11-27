@@ -11,7 +11,9 @@ const SAME_ORIGIN = typeof window !== 'undefined' && /^https?:$/.test(window.loc
 const DEFAULT_BASE = SAME_ORIGIN ? '/api' : 'http://127.0.0.1:8000/api';
 export const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/$/, '');
 
-const TIMEOUT_MS = 2500;
+// Generous: while the pose model loads, the page can be busy for seconds and a
+// short timeout would wrongly report the backend as offline.
+const TIMEOUT_MS = 6000;
 
 async function request(path, { method = 'GET', body, timeout = TIMEOUT_MS } = {}) {
   const controller = new AbortController();
@@ -40,7 +42,7 @@ let probe = { at: 0, online: false, app: null, metrics: [] };
 export async function health({ force = false } = {}) {
   if (!force && Date.now() - probe.at < 15000) return probe;
   try {
-    const data = await request('/health', { timeout: 1200 });
+    const data = await request('/health', { timeout: 4000 });
     probe = { at: Date.now(), online: data?.status === 'ok', app: data?.app || null, metrics: data?.metrics || [] };
   } catch {
     probe = { at: Date.now(), online: false, app: null, metrics: [] };
@@ -48,20 +50,33 @@ export async function health({ force = false } = {}) {
   return probe;
 }
 
-async function athleteId(name) {
+// Looks the athlete up by name. Only saving data (`create: true`) may add a new
+// athlete to the squad - just opening the studio or typing a name must not.
+async function athleteId(name, { create = false } = {}) {
   const wanted = String(name || '').trim();
   if (!wanted) throw new Error('athlete name required');
   const list = await request('/athletes');
   const hit = (list || []).find((a) => String(a.name).trim().toLowerCase() === wanted.toLowerCase());
   if (hit) return hit.id;
+  if (!create) return null;
   const created = await request('/athletes', { method: 'POST', body: { name: wanted } });
   return created.id;
+}
+
+// The squad on the server, for the studio's athlete picker. [] when offline.
+export async function listAthletes() {
+  try {
+    const list = await request('/athletes');
+    return (list || []).map((a) => ({ id: a.id, name: a.name, event: a.event || '' }));
+  } catch {
+    return [];
+  }
 }
 
 // Push one saved trial. Returns { online, remoteId }.
 export async function mirrorSession(athleteName, session) {
   try {
-    const id = await athleteId(athleteName);
+    const id = await athleteId(athleteName, { create: true });
     const saved = await request(`/athletes/${id}/sessions/client`, {
       method: 'POST',
       body: {
@@ -84,6 +99,10 @@ export async function mirrorSession(athleteName, session) {
 export async function pullAthlete(athleteName) {
   try {
     const id = await athleteId(athleteName);
+    if (id == null) {
+      // backend is up, this name is just not in the squad (yet)
+      return { online: true, athleteId: null, sessions: [], logs: [], status: null, load: null };
+    }
     const detail = await request(`/athletes/${id}`);
     return {
       online: true,
@@ -100,7 +119,7 @@ export async function pullAthlete(athleteName) {
 
 export async function pushLog(athleteName, log) {
   try {
-    const id = await athleteId(athleteName);
+    const id = await athleteId(athleteName, { create: true });
     return { online: true, result: await request(`/athletes/${id}/logs`, { method: 'POST', body: log }) };
   } catch {
     return { online: false, result: null };

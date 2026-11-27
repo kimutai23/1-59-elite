@@ -1,40 +1,40 @@
-/* 1:159 Elite — shared design system for the whole app.
-   Palette from the team logo: ink black, paper white, sprint orange.
-   Light theme, because coaches read this on a phone in the sun.
-   Page styles: dashboard.css (scoped .dash), ../styles.css (studio). */
+/* 1:159 Elite - shared design system.
+   An athletics results sheet, not a SaaS template: paper, ink and the logo's
+   orange; condensed "timing board" figures; flat panels with hairline rules.
+   Page styles: dashboard.css (scoped .dash) and ../styles.css (studio). */
 
 :root {
   --brand: #ff6702;
   --brand-dark: #e25a00;
-  --brand-ink: #a84600;
-  --brand-soft: #fff3ea;
+  --brand-ink: #a84600;       /* orange dark enough for text on paper */
 
-  --ink: #101215;
-  --ink-soft: #2b2f35;
-  --muted: #6d7278;
-  --line: #e7e4df;
-  --line-strong: #d5d1ca;
-  --card: #ffffff;
-  --bg: #f6f5f2;
-  --stage: #0d0f12;
+  --ink: #14171a;
+  --ink-soft: #3a3f45;
+  --muted: #6b7076;
+  --rule: #e3e0da;
+  --rule-strong: #cfcac2;
+  --paper: #ffffff;
+  --bg: #f4f3f0;
+  --stage: #0e1012;
 
   --red: #c0392b;
-  --red-soft: #fdecea;
-  --amber: #9a6400;
-  --amber-soft: #fdf2d7;
-  --green: #0f7a4a;
-  --green-soft: #e8f5ed;
+  --amber: #b07600;
+  --green: #1d7a4c;
+  --red-tint: #fbeceb;
+  --amber-tint: #fbf3df;
+  --green-tint: #e9f4ee;
 
-  /* brighter status colours for text on dark surfaces */
+  /* brighter status colours for text on the dark stage */
   --hud-green: #5fd7a0;
   --hud-amber: #ffc357;
   --hud-red: #ff8377;
   --hud-muted: #9aa0a7;
 
-  --radius: 16px;
-  --radius-sm: 11px;
-  --shadow: 0 1px 2px rgba(16, 18, 21, .05), 0 8px 22px rgba(16, 18, 21, .05);
-  --shadow-lift: 0 2px 4px rgba(16, 18, 21, .06), 0 14px 30px rgba(16, 18, 21, .09);
+  --radius: 6px;
+  --font: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* condensed, DIN-like: Windows' Bahnschrift, iOS DIN, Android's Roboto Condensed */
+  --display: Bahnschrift, "DIN Alternate", "DIN Condensed", "Roboto Condensed",
+    "sans-serif-condensed", "Arial Narrow", var(--font);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -44,14 +44,14 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 16px;
-  line-height: 1.45;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
-a { color: var(--brand-ink); }
-:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+a { color: var(--brand-ink); text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 .app-main { flex: 1; width: 100%; }
@@ -59,72 +59,75 @@ a { color: var(--brand-ink); }
 /* ---------------- top bar ---------------- */
 .topbar {
   position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 14px; background: #fff; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 16px; height: 56px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
 }
-.topbar::after {
-  content: ""; position: absolute; left: 0; bottom: -1px;
-  width: 84px; height: 3px; background: var(--brand);
-}
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); min-width: 0; }
-.brand-logo { display: block; height: 34px; width: auto; max-width: 160px; object-fit: contain; }
-.brand-tag {
-  display: none; font-size: 10px; line-height: 1.3; color: var(--muted);
-  border-left: 1px solid var(--line); padding-left: 10px; white-space: nowrap;
-}
-.topnav { display: flex; align-items: center; gap: 4px; font-size: 13.5px; }
+.brand { display: flex; align-items: center; text-decoration: none; min-width: 0; }
+.brand-logo { display: block; height: 34px; width: auto; max-width: 150px; object-fit: contain; }
+.brand-tag { display: none; }
+
+.topnav { display: flex; align-items: stretch; gap: 2px; height: 100%; font-size: 14px; }
 .topnav a {
+  display: flex; align-items: center;
+  padding: 0 12px;
   color: var(--ink-soft); text-decoration: none; font-weight: 600;
-  padding: 9px 10px; border-radius: 999px; white-space: nowrap;
+  border-bottom: 3px solid transparent; margin-bottom: -1px;
 }
-.topnav a:hover { background: #f2f0ec; }
-.topnav a.active { background: #f2f0ec; color: var(--ink); }
-.topnav a.nav-add { background: var(--brand); color: #1a0d02; font-weight: 800; padding: 9px 13px; }
-.topnav a.nav-add:hover, .topnav a.nav-add.active { background: var(--stage); color: #fff; }
+.topnav a:hover { color: var(--ink); }
+.topnav a.active { color: var(--ink); border-bottom-color: var(--brand); }
+.topnav a.nav-add { color: var(--brand-ink); }
 .backend-dot {
-  width: 8px; height: 8px; border-radius: 50%; background: #c3bfb8; flex: 0 0 auto; margin-left: 4px;
+  align-self: center;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--rule-strong); margin-left: 8px; flex: 0 0 auto;
 }
 .backend-dot.on { background: var(--green); }
 
-@media (min-width: 560px) {
-  .brand-logo { height: 38px; max-width: 190px; }
-  .brand-tag { display: block; }
-  .topnav { gap: 6px; }
+@media (max-width: 520px) {
+  .topbar { padding: 0 10px; }
+  .brand-logo { height: 28px; }
+  .topnav a { padding: 0 8px; font-size: 13px; }
 }
 
 /* ---------------- footer ---------------- */
 .footer {
-  max-width: 1480px; width: 100%; margin: 0 auto; padding: 18px 16px 30px;
-  display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between;
-  border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted);
+  max-width: 1480px; width: 100%; margin: 0 auto; padding: 16px;
+  display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between;
+  border-top: 1px solid var(--rule); font-size: 12px; color: var(--muted);
 }
-.footer b { color: var(--ink-soft); }
 
 /* ---------------- shared bits ---------------- */
 .card {
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 15px; box-shadow: var(--shadow);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 16px;
 }
-.eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; color: var(--brand-ink); }
+.eyebrow { font-size: 12px; font-weight: 600; color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chip { font-size: 11.5px; background: #f5f3ef; border: 1px solid var(--line); padding: 3px 9px; border-radius: 999px; color: #52565c; }
+.chip { font-size: 12px; color: var(--muted); }
 .muted { color: var(--muted); }
 
+/* status marker: coloured square + word */
 .pill {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 10.5px; font-weight: 800; letter-spacing: 1px; padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--display);
+  font-size: 13px; font-weight: 600; letter-spacing: .02em;
+  white-space: nowrap;
 }
-.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.pill.RED { background: var(--red-soft); color: #a5271a; }
-.pill.AMBER { background: var(--amber-soft); color: var(--amber); }
-.pill.GREEN { background: var(--green-soft); color: var(--green); }
-.pill.UNKNOWN { background: #efefec; color: #777; }
+.pill .dot { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.pill.RED { color: var(--red); }
+.pill.AMBER { color: var(--amber); }
+.pill.GREEN { color: var(--green); }
+.pill.UNKNOWN { color: var(--muted); }
 
 .toast {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-  background: var(--stage); color: #fff; font-size: 13.5px;
-  padding: 11px 17px; border-radius: 999px; z-index: 50;
+  background: var(--stage); color: #fff; font-size: 14px;
+  padding: 10px 16px; border-radius: var(--radius); z-index: 50;
   border-left: 3px solid var(--brand);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .28); max-width: 90vw;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .25); max-width: 90vw;
 }
 .toast[hidden] { display: none; }

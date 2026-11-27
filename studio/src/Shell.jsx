@@ -1,7 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import App from './App.jsx';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { showDashboard, leaveDashboard } from './dashboard/dashboard.js';
 import { health } from './utils/engine/sync';
+
+// The studio pulls in MediaPipe + SciChart (~1 MB). Load it only when a coach
+// opens #/studio, so the dashboard stays light on a phone.
+const App = lazy(() => import('./App.jsx'));
+
+function StudioLoading() {
+  return <div className="dash"><div className="loading">Loading the Analysis Studio…</div></div>;
+}
 
 // One app, hash-routed:
 //   #/studio[?athlete=<name>]   Analysis Studio (live pose HUD, React)
@@ -12,7 +19,8 @@ function readRoute() {
   const first = path.split('/')[0];
   if (first === 'studio') {
     const name = new URLSearchParams(query).get('athlete');
-    return { view: 'studio', athlete: name && name.trim() ? name.trim().slice(0, 40) : 'Athlete 1', hash };
+    // null = no athlete in the link (top-bar "Studio"): the studio keeps its current one
+    return { view: 'studio', athlete: name && name.trim() ? name.trim().slice(0, 40) : null, hash };
   }
   return { view: first === 'add' ? 'add' : 'dashboard', hash };
 }
@@ -55,14 +63,13 @@ export default function Shell() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#/" aria-label="1:159 Elite — dashboard">
+        <a className="brand" href="#/" aria-label="1:159 Elite, squad">
           <img className="brand-logo" src="img/logo.png" alt="1:159 Elite" />
-          <span className="brand-tag">AI training assistant<br />for coaches</span>
         </a>
         <nav className="topnav">
-          <a href="#/" className={route.view === 'dashboard' ? 'active' : ''}>Dashboard</a>
+          <a href="#/" className={route.view === 'dashboard' ? 'active' : ''}>Squad</a>
           <a href="#/studio" className={isStudio ? 'active' : ''}>Studio</a>
-          <a href="#/add" className={`nav-add ${route.view === 'add' ? 'active' : ''}`}>+ Athlete</a>
+          <a href="#/add" className={`nav-add ${route.view === 'add' ? 'active' : ''}`}>Add athlete</a>
           <span
             className={`backend-dot ${online ? 'on' : ''}`}
             title={online ? 'Coach backend connected' : 'Coach backend offline — the studio still works, saving on this device'}
@@ -72,15 +79,19 @@ export default function Shell() {
 
       <div className="app-main">
         {isStudio
-          ? <App key={route.athlete} initialAthlete={route.athlete} />
+          ? (
+            <Suspense fallback={<StudioLoading />}>
+              <App initialAthlete={route.athlete} />
+            </Suspense>
+          )
           : <DashboardView hash={route.hash} />}
       </div>
 
       <div id="toast" className="toast" hidden />
 
       <footer className="footer">
-        <span><b>Coach decides.</b> AI only flags and explains.</span>
-        <span>Built for TRAILHack · Eldoret, Kenya</span>
+        <span>1:159 Elite · flags are prompts for the coach, not diagnoses</span>
+        <span>Eldoret, Kenya</span>
       </footer>
     </div>
   );

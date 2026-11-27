@@ -26,7 +26,7 @@ export default function CoachAssessment({ athlete, assessment, feedback, missing
       </div>
 
       <div className="coach-status">
-        <span className={`pill ${pillClass}`}><span className="dot" />{status}</span>
+        <span className={`pill ${pillClass}`}><span className="dot" />{{ RED: 'Red', AMBER: 'Amber', GREEN: 'Green' }[pillClass] || 'No data'}</span>
         <span className="coach-score">
           form {formPoints} + log {logPoints} = {score}
         </span>

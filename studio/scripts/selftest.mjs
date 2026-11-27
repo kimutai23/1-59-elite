@@ -1,11 +1,12 @@
 // Run: npm test   — pure-logic checks (no browser, no video needed)
 import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
 register('./resolve-hook.mjs', import.meta.url);
 const U = new URL('../src/utils/', import.meta.url).href;
 const { calcAngle, calcTrunkLean, collectFrameConstraints, evaluateRunnerFrame, generateDemoLandmarks, PROFILES } = await import(U + 'biomechanics.js');
 const { assessFraming, toPx } = await import(U + 'framing.js');
 const { bouncePoint, createStrideCounter, nextLapMark, cadenceFromBounce, raceStats, formatPace, stepLength } = await import(U + 'motion.js');
-const { smoothLandmarks } = await import(U + 'tracking.js');
+const { smoothLandmarks, createPoseFilter, fixSideSwaps, trackPose, makeAnchor } = await import(U + 'tracking.js');
 
 let fail = 0;
 const ok = (name, cond, extra = '') => { if (!cond) fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name} ${extra}`); };
@@ -167,6 +168,83 @@ for (const [name, asp] of [['landscape', 16 / 9], ['portrait', 576 / 1024]]) {
   const td = G.findTouchdowns(rr);
   const gaps = td.slice(1).map((r, i) => r.t - td[i].t);
   ok(`${name}: touchdowns once per stride`, td.length >= 17 && td.length <= 18 && gaps.every((g) => Math.abs(g - 0.667) < 0.1) && td.every((r) => r.m.footAhead > 0), `(${td.length})`);
+}
+
+
+// 13. tracking cleanup (tracking.js createPoseFilter / fixSideSwaps / trackPose)
+{
+  // deterministic noise so the test never flakes
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const gauss = () => { let u = 0; for (let k = 0; k < 6; k++) u += rnd(); return u - 3; };
+
+  // a runner standing still: jitter should mostly disappear
+  const still = generateDemoLandmarks(1.0, false);
+  const f0 = createPoseFilter();
+  let rawE = 0, outE = 0, n0 = 0;
+  for (let i = 0; i < 90; i++) {
+    const seenPose = still.map((p) => ({ ...p, x: p.x + gauss() * 0.006, y: p.y + gauss() * 0.006 }));
+    const out = f0.apply(seenPose, i / 30);
+    if (i < 15) continue;
+    for (const j of [0, 11, 12, 23, 24, 25, 26, 27, 28]) {
+      if ((still[j].visibility ?? 1) < 0.5) continue;
+      rawE += (seenPose[j].x - still[j].x) ** 2 + (seenPose[j].y - still[j].y) ** 2;
+      outE += (out[j].x - still[j].x) ** 2 + (out[j].y - still[j].y) ** 2; n0++;
+    }
+  }
+  ok('pose filter steadies a still runner', Math.sqrt(outE / n0) < 0.7 * Math.sqrt(rawE / n0),
+    `(${(Math.sqrt(outE / n0) / Math.sqrt(rawE / n0)).toFixed(2)} of raw)`);
+
+  // real side-on running footage (fixtures/real_run_landmarks.json):
+  // less frame-to-frame shake, and no further from a two-sided smoothed
+  // reference than the raw landmarks are (= no added lag)
+  const R = JSON.parse(readFileSync(new URL('./fixtures/real_run_landmarks.json', import.meta.url), 'utf8'));
+  const [RW, RH] = R.size;
+  const frames = R.frames.map((fr) => ({ t: fr.t, lm: fr.lm && fr.lm.map(([x, y, v]) => ({ x, y, visibility: v })) }));
+  const ref = frames.map((fr, i) => fr.lm && fr.lm.map((_, j) => {
+    let sx = 0, sy = 0, sw = 0;
+    for (let k = -4; k <= 4; k++) { const g = frames[i + k]?.lm?.[j]; if (!g) continue; const w = Math.exp(-(k * k) / 4.5); sx += g.x * w; sy += g.y * w; sw += w; }
+    return { x: sx / sw, y: sy / sw };
+  }));
+  const JJ = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+  const score = (seq) => {
+    let e = 0, r = 0, n = 0, m = 0;
+    for (let i = 6; i < seq.length - 6; i++) for (const j of JJ) {
+      const p = seq[i]?.[j], q = ref[i]?.[j], a = seq[i - 1]?.[j], b = seq[i - 2]?.[j];
+      if (!p || !q || frames[i].lm[j].visibility < 0.5) continue;
+      e += ((p.x - q.x) * RW) ** 2 + ((p.y - q.y) * RH) ** 2; n++;
+      if (a && b) { r += ((p.x - 2 * a.x + b.x) * RW) ** 2 + ((p.y - 2 * a.y + b.y) * RH) ** 2; m++; }
+    }
+    return { err: Math.sqrt(e / n), rough: Math.sqrt(r / m) };
+  };
+  const rawS = score(frames.map((fr) => fr.lm));
+  const fr1 = createPoseFilter();
+  const outS = score(frames.map((fr) => (fr.lm ? fr1.apply(fr.lm, fr.t) : null)));
+  ok('real footage: skeleton shake reduced', outS.rough < 0.8 * rawS.rough, `(${(outS.rough / rawS.rough).toFixed(2)} of raw)`);
+  ok('real footage: no added lag', outS.err <= rawS.err, `(${outS.err.toFixed(1)} px vs raw ${rawS.err.toFixed(1)} px)`);
+
+  // near/far leg label swap for one frame is undone
+  const a = generateDemoLandmarks(1.0, false), b = generateDemoLandmarks(1.0 + 1 / 30, false);
+  const swapped = b.slice();
+  for (const [l, r] of [[23, 24], [25, 26], [27, 28], [29, 30], [31, 32]]) { swapped[l] = b[r]; swapped[r] = b[l]; }
+  const fx = fixSideSwaps(swapped, a);
+  ok('leg label swap is undone', fx.swappedLegs && fx.pose[27] === b[27] && fx.pose[28] === b[28]);
+  ok('a normal frame is not swapped', !fixSideSwaps(b, a).swappedLegs);
+
+  // a joint hidden for a few frames is held (drawn) but not trusted for measurement
+  const g = createPoseFilter();
+  for (let i = 0; i < 10; i++) g.apply(generateDemoLandmarks(i / 30, false), i / 30);
+  const hidden = generateDemoLandmarks(10 / 30, false).map((p, j) => (j === 27 ? { ...p, visibility: 0.1 } : p));
+  const held = g.apply(hidden, 10 / 30)[27];
+  ok('briefly hidden ankle is held below the measurement threshold', held.held === true && held.visibility < 0.5 && held.visibility >= 0.3);
+
+  // tracking follows the predicted position, not the nearest runner at the old spot
+  const runner = (x) => generateDemoLandmarks(0.5, false).map((p) => ({ ...p, x: p.x - 0.5 + x }));
+  let anchor = makeAnchor(runner(0.30));
+  anchor = trackPose([runner(0.34)], anchor).anchor;   // moving right ~0.04 / frame
+  anchor = trackPose([runner(0.38)], anchor).anchor;
+  const pick = trackPose([runner(0.385), runner(0.42)], anchor); // a rival sits on the old spot
+  ok("tracker follows the runner's motion past a rival", pick.index === 1, `(picked ${pick.index})`);
 }
 
 console.log(fail ? `\n${fail} FAILED` : '\nAll checks passed');

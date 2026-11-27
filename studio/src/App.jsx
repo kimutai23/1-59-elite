@@ -6,7 +6,7 @@ import TrainingPanel from './components/TrainingPanel';
 import { PROFILES, collectFrameConstraints, evaluateRunnerFrame, generateDemoLandmarks } from './utils/biomechanics';
 import { drawBiomechHUD, drawCandidates } from './utils/drawHud';
 import { connectHeartRateStrap, isBleSupported } from './utils/bleHeartRate';
-import { trackPose, pickPoseAt, makeAnchor, smoothLandmarks } from './utils/tracking';
+import { trackPose, pickPoseAt, makeAnchor, followAnchor, createPoseFilter } from './utils/tracking';
 import { assessFraming, pickBestRunner, createDirTracker } from './utils/framing';
 import { createCutDetector } from './utils/shots';
 import { bouncePoint, cadenceFromBounce, createStrideCounter, raceStats, stepLength } from './utils/motion';
@@ -21,7 +21,7 @@ import { loadTraining, saveTraining } from './utils/storage';
 import CoachAssessment from './components/CoachAssessment';
 import { athleteStatus, baselineFromSessions, sessionFeedback } from './utils/engine/assess';
 import { engineMetricsFrom, sessionFromTrial } from './utils/engine/adapter';
-import { health, mirrorSession, pullAthlete, trialFromRemote } from './utils/engine/sync';
+import { health, listAthletes, mirrorSession, pullAthlete, trialFromRemote } from './utils/engine/sync';
 
 const DEMO_LOOP_SECONDS = 12;
 const FRAME_STEP = 1 / 30;
@@ -35,8 +35,14 @@ const POSE_MODEL = import.meta.env.VITE_POSE_MODEL === 'lite' ? 'lite' : 'full';
 // true after `npm run offline:pose`: load MediaPipe WASM + model from /public instead of the CDNs
 const OFFLINE_POSE = import.meta.env.VITE_MEDIAPIPE_OFFLINE === 'true';
 
-// Analysis Studio page. The shell (Shell.jsx) passes the athlete from #/studio?athlete=<name>.
-export default function App({ initialAthlete = 'Athlete 1' }) {
+const LAST_ATHLETE_KEY = 'elite159.studioAthlete';
+function rememberedAthlete() {
+  try { return localStorage.getItem(LAST_ATHLETE_KEY) || 'Athlete 1'; } catch { return 'Athlete 1'; }
+}
+
+// Analysis Studio page. The shell (Shell.jsx) passes the athlete from
+// #/studio?athlete=<name>, or null when the link names nobody.
+export default function App({ initialAthlete = null }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const poseRef = useRef(null);
@@ -50,6 +56,8 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
   const emptyRetries = useRef(0);
   const simTimeRef = useRef(0);
   const lastLandmarks = useRef(null);
+  const poseFilterRef = useRef(null); // swap fix + adaptive smoothing for the tracked runner
+  if (!poseFilterRef.current) poseFilterRef.current = createPoseFilter();
   const samplesRef = useRef([]);
   const lastUiPush = useRef(0);
 
@@ -83,7 +91,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
   const [videoUrl, setVideoUrl] = useState(null);
   const [stageRole, setStageRole] = useState('normal'); // 'normal' (free / trial) | 'reference'
   const [selected, setSelected] = useState(false);
-  const [aiStatus, setAiStatus] = useState('Loading Pose AI...');
+  const [aiStatus, setAiStatus] = useState('Loading pose model…');
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
@@ -96,8 +104,9 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
   const [samples, setSamples] = useState([]);
   const [liveHud, setLiveHud] = useState(null);
 
-  const [athlete, setAthlete] = useState(initialAthlete);
-  const [training, setTraining] = useState(() => loadTraining(initialAthlete));
+  const [athlete, setAthlete] = useState(() => initialAthlete || rememberedAthlete());
+  const [training, setTraining] = useState(() => loadTraining(initialAthlete || rememberedAthlete()));
+  const [squad, setSquad] = useState([]); // athletes on the backend, for the picker
   const [scan, setScan] = useState(null);
   const [notice, setNotice] = useState('');
   const [lang, setLang] = useState(() => {
@@ -163,7 +172,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
         });
         if (active) {
           poseRef.current = landmarker;
-          setAiStatus('Pose AI Ready');
+          setAiStatus('Pose model ready');
         }
         try {
           const still = await PoseLandmarker.createFromOptions(vision, {
@@ -176,7 +185,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
           /* far-range zoom unavailable; normal detection still works */
         }
       } catch {
-        if (active) setAiStatus('Offline AI — Demo Runner only');
+        if (active) setAiStatus('Pose model unavailable (offline): demo runner only');
       }
     }
     initPose();
@@ -211,9 +220,39 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // ---- Athlete follows the link ("Open in Analysis Studio" on another athlete page) ----
+  useEffect(() => {
+    if (initialAthlete) setAthlete(initialAthlete);
+  }, [initialAthlete]);
+
+  // ---- ...and the link follows the athlete, so refresh / back / sharing keep it ----
+  useEffect(() => {
+    try { localStorage.setItem(LAST_ATHLETE_KEY, athlete); } catch { /* private mode */ }
+    const url = `#/studio?athlete=${encodeURIComponent(athlete)}`;
+    // replaceState does not fire hashchange, so the loaded video is kept
+    if (window.location.hash !== url) window.history.replaceState(null, '', url);
+  }, [athlete]);
+
+  // ---- Squad list for the athlete picker ----
+  useEffect(() => {
+    let alive = true;
+    listAthletes().then((list) => alive && setSquad(list));
+    return () => { alive = false; };
+  }, [sync.online]);
+
   // ---- Is the SQLite backend up? (the app works either way) ----
   useEffect(() => {
-    health().then((h) => setSync({ online: h.online, message: h.online ? 'connected' : 'no server on 127.0.0.1:8000' }));
+    // Re-check every 15 s: the backend may start after the studio, and a busy
+    // page (pose model loading) can miss one probe.
+    let alive = true;
+    const check = (force) => health({ force }).then((h) => {
+      if (!alive) return;
+      setSync((cur) => (cur.online === h.online ? cur
+        : { online: h.online, message: h.online ? 'connected' : 'no server on 127.0.0.1:8000' }));
+    });
+    check(false);
+    const id = setInterval(() => check(true), 15000);
+    return () => { alive = false; clearInterval(id); };
   }, []);
 
   // ---- Load that athlete's saved best run + trials when the name changes ----
@@ -283,6 +322,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
             if (cutDetRef.current.check(video)) {
               dirTrackerRef.current?.reset();
               lastLandmarks.current = null;
+              poseFilterRef.current.reset();
               strideCounterRef.current.clearWindow();
               if (autoLockOn) {
                 relockRef.current = true;
@@ -314,15 +354,20 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
                   trk = trackPose(poses, anchor, reacquireRef.current ? Infinity : 0.25);
                 }
                 reacquireRef.current = false;
+                let rawPose = null;
                 if (trk.index >= 0) {
                   selectionRef.current = trk.anchor;
                   selectedIdxRef.current = trk.index;
-                  lastLandmarks.current = smoothLandmarks(previous, poses[trk.index]);
+                  rawPose = poses[trk.index];
                   lostCountRef.current = 0;
                 } else {
+                  selectionRef.current = trk.anchor; // coasts on the predicted position
                   selectedIdxRef.current = -1;
                   lostCountRef.current += 1;
-                  if (lostCountRef.current > 10) lastLandmarks.current = null; // runner really gone
+                  if (lostCountRef.current > 10) { // runner really gone
+                    lastLandmarks.current = null;
+                    poseFilterRef.current.reset();
+                  }
                 }
                 // far-range pass (also tries around the last position if the full frame lost the runner)
                 if (zoomOn && zoomRef.current && !relockRef.current) {
@@ -330,11 +375,13 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
                   const z = base ? zoomRef.current(video, base) : null;
                   if (z) {
                     zoomedRef.current = true;
-                    lastLandmarks.current = smoothLandmarks(lastLandmarks.current, z);
-                    selectionRef.current = makeAnchor(z);
+                    rawPose = z; // the zoomed pass is the sharper view of the same runner
+                    selectionRef.current = followAnchor(trk.index >= 0 ? trk.anchor : anchor, z);
                     lostCountRef.current = 0;
                   }
                 }
+                // one cleanup pass per frame: undo leg swaps, adaptive smoothing, brief-occlusion hold
+                if (rawPose) lastLandmarks.current = poseFilterRef.current.apply(rawPose, t);
               }
             } catch {
               /* skip frame */
@@ -556,6 +603,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
     selectedIdxRef.current = -1;
     lostCountRef.current = 0;
     lastLandmarks.current = null;
+    poseFilterRef.current.reset();
     lastDetectedTime.current = -1;
     emptyRetries.current = 0;
     candidatesRef.current = [];
@@ -650,6 +698,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
     const startAt = video.currentTime < 0.3 ? 0 : video.currentTime; // pick at the start for a full run
     selectionRef.current = anchor;
     selectedIdxRef.current = idx;
+    poseFilterRef.current.reset(); // new runner: start the cleanup fresh
     lastLandmarks.current = poses[idx];
     lostCountRef.current = 0;
     reacquireRef.current = true;
@@ -681,7 +730,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
 
   const runReferenceScan = async (anchor, startAt) => {
     if (!poseRef.current) {
-      setNotice('Pose AI is not ready (offline?) — cannot scan the best run.');
+      setNotice('The pose model is not ready (offline?), so the best run cannot be scanned.');
       return;
     }
     scanLockRef.current = true;
@@ -846,6 +895,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
     mirrorSession(athlete, { ...entry, session_date: entry.date.slice(0, 10), duration_s: wm.span }).then(({ online, remoteId }) => {
       setSync({ online, message: online ? `trial ${n} mirrored to the backend` : 'no server on 127.0.0.1:8000' });
       if (!remoteId) return;
+      listAthletes().then(setSquad); // a new name was just added to the squad
       setTraining((cur) => {
         const trials = (cur.trials || []).map((t) => (t.id === entry.id ? { ...t, remoteId } : t));
         const next = { ...cur, trials };
@@ -969,7 +1019,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
           </div>
         </div>
         <div className="head-actions">
-          <span className={`chip ${aiStatus === 'Pose AI Ready' ? 'ok' : ''}`}>{aiStatus}</span>
+          <span className={`chip ${aiStatus === 'Pose model ready' ? 'ok' : ''}`}>{aiStatus}</span>
           <span className={`chip ${sync.online ? 'ok' : ''}`}>{sync.online ? 'Backend connected' : 'Offline — saved on this device'}</span>
           {videoUrl && selected && stageRole === 'normal' && <button onClick={repick}>Re-pick runner</button>}
           {videoUrl && <button onClick={backToDemo} disabled={!!scan}>Back to demo runner</button>}
@@ -1142,6 +1192,7 @@ export default function App({ initialAthlete = 'Athlete 1' }) {
             <TrainingPanel
               athlete={athlete}
               onAthlete={setAthlete}
+              squad={squad}
               training={training}
               config={config}
               scan={scan}

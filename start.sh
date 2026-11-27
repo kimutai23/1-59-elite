@@ -9,13 +9,20 @@ echo
 echo "  1:159 Elite - AI training assistant for coaches"
 echo "  ------------------------------------------------"
 
-if [ -x ".venv/bin/python" ]; then PY=".venv/bin/python"
-elif command -v python3 >/dev/null 2>&1; then PY="python3"
-elif command -v python >/dev/null 2>&1; then PY="python"
-else
-  echo "  Python was not found. Install Python 3.12 from https://www.python.org/downloads/"
+# The pose library (MediaPipe) supports Python 3.10 to 3.12.
+CHECK='import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)'
+PY=""
+for cand in .venv/bin/python python3.12 python3.11 python3.10 python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "$CHECK" >/dev/null 2>&1; then
+    PY="$cand"; break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "  No supported Python found. 1:159 Elite needs Python 3.10, 3.11 or 3.12."
+  echo "  Install Python 3.12 from https://www.python.org/downloads/"
   read -r -p "  Press Enter to close." _; exit 1
 fi
+echo "  Using Python: $PY"
 
 if ! "$PY" -c "import fastapi, uvicorn, multipart, cv2, mediapipe, numpy" >/dev/null 2>&1; then
   echo "  Installing Python packages - first run only, this takes a few minutes..."

@@ -76,11 +76,25 @@ CREATE INDEX IF NOT EXISTS idx_logs_athlete ON training_logs(athlete_id, date);
 """
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """`with connect() as conn:` commits (or rolls back) AND closes.
+
+    A plain sqlite3 connection only commits on `with`, leaving the file open;
+    on Windows that blocks deleting the database (`python run.py --seed`).
+    """
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def connect() -> sqlite3.Connection:
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

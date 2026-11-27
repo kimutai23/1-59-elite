@@ -60,9 +60,11 @@ function destroyCharts() {
   state.charts = [];
 }
 
+const STATUS_WORD = { RED: "Red", AMBER: "Amber", GREEN: "Green" };
+
 function pill(status) {
   const cls = ["GREEN", "AMBER", "RED"].includes(status) ? status : "UNKNOWN";
-  return `<span class="pill ${cls}"><span class="dot"></span>${esc(status)}</span>`;
+  return `<span class="pill ${cls}"><span class="dot"></span>${esc(STATUS_WORD[cls] || "No data")}</span>`;
 }
 
 function fmtDate(iso) {
@@ -78,15 +80,6 @@ function fmtStamp(iso) {
   return d.toLocaleString(undefined, {
     day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
-}
-
-/* "Brian Kiptoo" -> "BK" — the little black monogram tiles. */
-function initials(name) {
-  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  const first = parts[0][0] || "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return (first + last).toUpperCase();
 }
 
 function metricSpec(key) {
@@ -178,65 +171,50 @@ async function renderDashboard(app) {
   const counts = data.counts || {};
   const athletes = data.athletes || [];
 
-  const cards = athletes.map((a) => {
+  const rows = athletes.map((a) => {
     const st = a.status || {};
     const latest = a.latest_session;
-    const meta = [a.event, a.training_group, a.age ? `${a.age}y` : null]
-      .filter(Boolean).join(" · ");
+    const meta = [a.event, a.training_group, a.age ? `${a.age} yrs` : null].filter(Boolean).join(" · ");
+    const cls = ["GREEN", "AMBER", "RED"].includes(st.status) ? st.status : "UNKNOWN";
     return `
-      <a class="card athlete-row ${esc(st.status)}" href="#/athlete/${a.id}">
-        <span class="avatar" aria-hidden="true">${esc(initials(a.name))}</span>
-        <div class="row-main">
-          <div class="row-top">
-            <div class="who">
-              <span class="name">${esc(a.name)}</span>
-              <span class="meta">${esc(meta)}</span>
-            </div>
-            ${pill(st.status)}
-          </div>
-          <div class="reason">${esc(st.reason || "")}</div>
-          <div class="scores">
-            ${latest ? `Last filmed ${esc(fmtDate(latest.date))}` : "No sessions yet"}
-            · ${a.session_count} session${a.session_count === 1 ? "" : "s"}
-            ${st.score != null ? ` · flag score ${st.score}` : ""}
-          </div>
-        </div>
-        <span class="chev" aria-hidden="true">›</span>
+      <a class="squad-row ${cls}" href="#/athlete/${a.id}">
+        <span class="who">
+          <span class="name">${esc(a.name)}</span>
+          <span class="meta">${esc(meta)}</span>
+        </span>
+        <span class="why">${pill(st.status)}<span class="reason">${esc(st.reason || "No sessions yet.")}</span></span>
+        <span class="num" data-label="Last filmed">${latest ? esc(fmtDate(latest.date)) : "—"}</span>
+        <span class="num" data-label="Sessions">${a.session_count}</span>
+        <span class="num score" data-label="Score">${st.score != null ? esc(st.score) : "—"}</span>
       </a>`;
   }).join("");
 
   app.innerHTML = `
-    <section class="hero">
-      <div class="hero-head">
-        <div>
-          <div class="eyebrow">1:159 Elite · squad</div>
-          <h1>Coach dashboard</h1>
-          <div class="hero-sub">Sorted by risk · updated ${esc(fmtStamp(data.generated_at))}</div>
-        </div>
-        <a class="btn small" href="#/add">+ Athlete</a>
+    <header class="page-head">
+      <div>
+        <h1>Squad</h1>
+        <p class="page-sub">${athletes.length} athletes · highest risk first · updated ${esc(fmtStamp(data.generated_at))}</p>
       </div>
-      <div class="counts">
-        <div class="count-box RED"><b>${counts.RED || 0}</b><span>Red</span></div>
-        <div class="count-box AMBER"><b>${counts.AMBER || 0}</b><span>Amber</span></div>
-        <div class="count-box GREEN"><b>${counts.GREEN || 0}</b><span>Green</span></div>
-        <div class="count-box"><b>${athletes.length}</b><span>Athletes</span></div>
-      </div>
-    </section>
+      <a class="btn" href="#/add">Add athlete</a>
+    </header>
 
-    <div class="notice small">
-      <strong>How to read this:</strong> the AI compares each runner with their
-      own earlier sessions and their training log. It only flags
-      <em>possible risk — the coach should check</em>. It never diagnoses.
+    <div class="board" aria-label="Squad status">
+      <div class="board-cell RED"><b>${counts.RED || 0}</b><span>Red</span></div>
+      <div class="board-cell AMBER"><b>${counts.AMBER || 0}</b><span>Amber</span></div>
+      <div class="board-cell GREEN"><b>${counts.GREEN || 0}</b><span>Green</span></div>
     </div>
 
-    <div class="section-head">
-      <h3>Watch list</h3>
-      <span class="muted small">Red first</span>
-    </div>
+    <p class="lede">Each runner is compared with their own earlier sessions and training
+      log. A flag means <em>possible risk, the coach should check</em>. It is never a diagnosis.</p>
 
-    ${cards || `<div class="card center muted">No athletes yet.
-      <div class="btn-row" style="justify-content:center;margin-top:10px">
-        <a class="btn" href="#/add">Add your first athlete</a></div></div>`}
+    ${rows ? `
+    <div class="squad">
+      <div class="squad-head" aria-hidden="true">
+        <span>Athlete</span><span>Status and reason</span>
+        <span class="num">Last filmed</span><span class="num">Sessions</span><span class="num">Score</span>
+      </div>
+      ${rows}
+    </div>` : `<div class="empty">No athletes yet. <a href="#/add">Add the first one</a>.</div>`}
   `;
 }
 
@@ -245,8 +223,8 @@ async function renderDashboard(app) {
 /* ------------------------------------------------------------------ */
 function renderAddAthlete(app) {
   app.innerHTML = `
-    <a class="back" href="#/">← Dashboard</a>
-    <h1>Add athlete</h1>
+    <a class="back" href="#/">← Squad</a>
+    <header class="page-head"><h1>Add athlete</h1></header>
     <form class="card" id="add-form">
       <label for="name">Full name *</label>
       <input id="name" name="name" type="text" required placeholder="e.g. Brian Kiptoo" />
@@ -329,31 +307,25 @@ async function renderAthlete(app, route) {
     `<a href="#/athlete/${a.id}/${key}" class="${route.tab === key ? "active" : ""}">${label}</a>`
   ).join("");
 
-  const chips = [a.age ? a.age + "y" : null, a.gender, a.event, a.training_group]
-    .filter(Boolean)
-    .map((c) => `<span class="chip">${esc(c)}</span>`)
-    .join("");
+  const meta = [a.event, a.training_group, a.age ? `${a.age} yrs` : null, a.gender]
+    .filter(Boolean).map(esc).join(" · ");
+  const cls = ["GREEN", "AMBER", "RED"].includes(st.status) ? st.status : "UNKNOWN";
 
   app.innerHTML = `
-    <a class="back" href="#/">← Dashboard</a>
-    <div class="card">
-      <div class="athlete-head">
-        <span class="avatar lg" aria-hidden="true">${esc(initials(a.name))}</span>
-        <div class="grow">
-          <div class="row-top" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
-            <h1>${esc(a.name)}</h1>
-            ${pill(st.status)}
-          </div>
-          <div class="chips">${chips}</div>
-        </div>
+    <a class="back" href="#/">← Squad</a>
+    <header class="athlete-head ${cls}">
+      <div class="grow">
+        <h1>${esc(a.name)}</h1>
+        <p class="page-sub">${meta}</p>
       </div>
-      <div class="summary" style="margin-top:12px">${esc(st.reason || "")}</div>
-      ${renderScoreBreakdown(st)}
-      <div class="btn-row" style="margin-top:12px">
-        <a class="btn small" href="#/studio?athlete=${encodeURIComponent(a.name)}">Open in Analysis Studio →</a>
+      <div class="athlete-actions">
+        ${pill(st.status)}
+        <a class="btn ghost small" href="#/studio?athlete=${encodeURIComponent(a.name)}">Open in Analysis Studio</a>
       </div>
-    </div>
-    <div class="tabs">${tabLinks}</div>
+    </header>
+    <p class="reason-line">${esc(st.reason || "No sessions yet.")}</p>
+    ${renderScoreBreakdown(st)}
+    <nav class="tabs">${tabLinks}</nav>
     <div id="tab-body"></div>
   `;
 
@@ -370,7 +342,7 @@ function renderScoreBreakdown(st) {
     `<li>${esc(c.text)} <span class="muted">(+${c.points})</span></li>`).join("");
   return `
     <details style="margin-top:10px">
-      <summary>Why this flag? (${esc(st.status)} · score ${esc(st.score)})</summary>
+      <summary>Why this flag? Score ${esc(st.score)}</summary>
       <div class="small muted">Flag score = form drift (${esc(st.form_points)}) +
         training log (${esc(st.log_points)}). Red at
         ${esc(state.config.status_rules.red_score)}, amber at

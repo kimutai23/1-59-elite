@@ -3,7 +3,7 @@ import { sampleFromEval } from './compare';
 import { bouncePoint } from './motion';
 import { measureFrame, makeRecord } from './gait';
 import { ZOOM_MIN_BODY_PX } from './zoom';
-import { trackPose } from './tracking';
+import { trackPose, followAnchor, createPoseFilter } from './tracking';
 import { assessFraming, pickBestRunner, createDirTracker } from './framing';
 import { createCutDetector } from './shots';
 import { makeAnchor } from './tracking';
@@ -58,6 +58,7 @@ export async function scanRunnerVideo({
   const dt = 1 / fps;
   const cutDet = createCutDetector({ cooldown: 3 });
   const dirTr = createDirTracker();
+  const cleanup = createPoseFilter(); // same leg-swap fix + smoothing as the live view
 
   for (let t = startTime; t <= dur; t += dt) {
     if (shouldCancel?.()) break;
@@ -79,15 +80,18 @@ export async function scanRunnerVideo({
     } else {
       tr = trackPose(poses, a, first ? Infinity : 0.3);
     }
-    if (cut) lastPose = null;
+    if (cut) { lastPose = null; cleanup.reset(); }
     const found = tr.index >= 0 ? poses[tr.index] : null;
     // far-range pass: also tries around the last position when the full frame lost the runner
     const zoomed = zoom && !relockPending ? zoom(video, found || (missed < 5 ? lastPose : null)) : null;
-    const pose = zoomed || found;
-    missed = pose ? 0 : missed + 1;
+    const rawPose = zoomed || found;
+    missed = rawPose ? 0 : missed + 1;
+    if (!rawPose && missed > 10) cleanup.reset();
+    if (!rawPose) a = tr.anchor; // coast on the predicted position
+    const pose = rawPose ? cleanup.apply(rawPose, t) : null;
     if (pose) {
-      a = found ? tr.anchor : makeAnchor(pose);
-      lastPose = pose;
+      a = found ? tr.anchor : followAnchor(a, rawPose);
+      lastPose = rawPose;
       first = false;
       const vh = video.videoHeight || 720;
       const framing = assessFraming(pose, config.side, aspect, { cameraView, ...(zoomed ? { minBodyH: ZOOM_MIN_BODY_PX / vh } : {}) });

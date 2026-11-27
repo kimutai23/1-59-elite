@@ -13,21 +13,30 @@ echo   1:159 Elite - AI training assistant for coaches
 echo   ------------------------------------------------
 echo.
 
-rem ---- pick a Python: project .venv first, then python, then the py launcher
+rem ---- pick a Python the pose library supports (MediaPipe: 3.10 to 3.12).
+rem      Order: project .venv, then the py launcher's 3.12 / 3.11 / 3.10,
+rem      then plain "python" if it is one of those versions.
 set "PY="
-if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
-if not defined PY (
-  python --version >nul 2>&1 && set "PY=python"
+set "CHECK=import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)"
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" -c "%CHECK%" >nul 2>&1 && set "PY=.venv\Scripts\python.exe"
+)
+for %%V in (3.12 3.11 3.10) do (
+  if not defined PY (
+    py -%%V -c "%CHECK%" >nul 2>&1 && set "PY=py -%%V"
+  )
 )
 if not defined PY (
-  py -3 --version >nul 2>&1 && set "PY=py -3"
+  python -c "%CHECK%" >nul 2>&1 && set "PY=python"
 )
 if not defined PY (
-  echo   Python was not found.
+  echo   No supported Python found. 1:159 Elite needs Python 3.10, 3.11 or 3.12
+  echo   ^(the pose library does not support newer versions yet^).
   echo   Install Python 3.12 from https://www.python.org/downloads/
   echo   and tick "Add python.exe to PATH" during setup, then try again.
   goto :fail
 )
+echo   Using Python: %PY%
 
 rem ---- first run: install the Python packages if any are missing
 %PY% -c "import fastapi, uvicorn, multipart, cv2, mediapipe, numpy" >nul 2>&1
